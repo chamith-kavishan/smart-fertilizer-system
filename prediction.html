@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>30-Day Prediction | Smart Fertilizer</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+main { max-width: 1000px; margin: 20px auto; padding: 20px; }
+table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+th, td { border: 1px solid #ccc; padding: 10px; text-align: center; }
+th { background-color: #e0f7fa; }
+tr:nth-child(even){ background-color: #f9f9f9; }
+h1 { text-align: center; }
+.chart-container { margin-top: 40px; }
+/* Add specific height to chart container to prevent collapse when maintainAspectRatio: false is used */
+.chart-container canvas { 
+    min-height: 300px; 
+    max-height: 400px;
+}
+</style>
+</head>
+<body>
+  <div id="logoutDiv" style="display:none; text-align:right; margin:10px;">
+  Welcome, <span id="welcomeUser"></span> | <button id="logoutBtn">Logout</button>
+  </div>
+<header>
+  <h1>30-Day Fertilizer & Water Prediction</h1>
+  <h2 id="dayDisplay" style="text-align:center; color:#2e7d32; margin-top:-10px;"></h2>
+
+</header>
+
+<nav>
+  <a href="index.html">Home</a>
+  <a href="dashboard.html">Dashboard</a>
+  <a href="graphs.html">Graphs</a>
+  <a href="data.html">Data</a>
+  <a href="alerts.html">Alerts</a>
+  <a href="SD.html">Sensor_Data</a>
+  <a href="compare.html">Compare</a>
+  <a href="prediction.html" class="active">Prediction</a>
+  <a href="tank.html">Tank</a>
+</nav>
+
+<main>
+  <div class="card">
+    <p>Predictions for the next 30 days based on your last simulation data.</p>
+    <table id="predictionTable">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Stage</th>
+          <th>Day in Stage</th>
+          <th>Predicted Nitrogen (mg/kg)</th>
+          <th>Predicted Moisture (%)</th>
+          <th>Fertilizer Needed (ml)</th>
+          <th>Water Needed (ml)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td colspan="7">Loading predictions...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="chart-container card">
+    <h2>Fertilizer & Water Trend (Next 30 Days)</h2>
+        <canvas id="predictionChart"></canvas> 
+  </div>
+</main>
+
+<footer>&copy; 2025 Smart Fertilizer System</footer>
+<script type="module" src="script.js"></script> 
+
+<script type="module">
+    // Imports helper function for reading data
+    import { readData } from './firebase-config.js'; 
+
+    // --- STAGE REQUIREMENTS (Copied from script.js) ---
+    const stages = [
+        { name: "Seedling", startWeek: 0, endWeek: 3, N: [60,80], moisture: [60,70] },
+        { name: "Vegetative", startWeek: 3, endWeek: 8, N: [100,150], moisture: [50,60] },
+        { name: "Flowering", startWeek: 8, endWeek: 12, N: [80,120], moisture: [40,50] },
+        { name: "Fruiting", startWeek: 12, endWeek: 20, N: [70,110], moisture: [45,55] }
+    ];
+
+    function calcAmounts(stageName, currentN, currentMoisture){ 
+        const stage = stages.find(s => s.name.toLowerCase() === stageName.toLowerCase());
+        if (!stage) return { fertMl: 0, waterMl: 0 };
+        let fertMl = 0, waterMl = 0;
+        if(currentN < stage.N[0]) fertMl = Math.round((stage.N[0] - currentN) * 10);
+        if(currentMoisture < stage.moisture[0]) waterMl = Math.round((stage.moisture[0] - currentMoisture) * 5);
+        return { fertMl, waterMl };
+    }
+    
+    // --- Prediction Logic with Chart Rendering ---
+    function predictFromData(historyObj) {
+        let history = historyObj ? Object.values(historyObj) : [];
+        const tbody = document.getElementById('predictionTable')?.querySelector('tbody');
+        
+        if (!tbody || history.length === 0) {
+            if(tbody) tbody.innerHTML = '<tr><td colspan="7">No simulation data available.</td></tr>';
+            return;
+        }
+
+        const sortedHistory = history
+            .filter(h => h && h.date) 
+            .sort((a, b) => {
+                const dateA = new Date(a.date + ' ' + (a.time || '00:00'));
+                const dateB = new Date(b.date + ' ' + (b.time || '00:00'));
+                if (isNaN(dateA) || isNaN(dateB)) return 0;
+                return dateA - dateB; 
+            });
+
+        if (sortedHistory.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7">No valid simulation data found for prediction.</td></tr>';
+            return;
+        }
+
+        const latest = sortedHistory[sortedHistory.length - 1]; 
+        const currentStageName = latest.stage;
+        const stageStartEntry = sortedHistory.find(h => h.stage === currentStageName);
+        
+        const stageStartDate = stageStartEntry ? new Date(stageStartEntry.date) : new Date(latest.date);
+
+        // Fixed date reference for consistent prediction base
+        const currentDate = new Date('2025-11-04');
+        currentDate.setHours(0,0,0,0);
+        stageStartDate.setHours(0, 0, 0, 0);
+
+        const predictions = [];
+        const fertData = [], waterData = [], labels = [];
+        let baseDayInStage = Math.floor((currentDate.getTime() - stageStartDate.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+        let stageIndex = stages.findIndex(s => s.name.toLowerCase() === currentStageName.toLowerCase());
+        if (stageIndex === -1) stageIndex = 0; 
+
+        let currentN = latest.nitrogen;
+        let currentMoisture = latest.moisture;
+        const dailyNitrogenDecay = 2; 
+        const dailyMoistureDecay = 1; 
+
+        for (let i = 0; i < 30; i++) {
+            const stage = stages[stageIndex];
+            let dayInStage = baseDayInStage + i;
+            const daysInCurrentStage = (stage.endWeek - stage.startWeek) * 7;
+            if (dayInStage > daysInCurrentStage && stageIndex < stages.length - 1) {
+                 const daysOver = dayInStage - daysInCurrentStage;
+                 stageIndex = stageIndex + 1;
+                 dayInStage = daysOver;
+            }
+
+            const { fertMl, waterMl } = calcAmounts(stages[stageIndex].name, currentN, currentMoisture);
+
+            const date = new Date(currentDate);
+            date.setDate(currentDate.getDate() + i); 
+            const dateStr = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+            predictions.push({ date: dateStr, stage: stages[stageIndex].name, dayInStage, N: currentN, moisture: currentMoisture, fertMl, waterMl });
+            labels.push(dateStr);
+            fertData.push(fertMl);
+            waterData.push(waterMl);
+
+            currentN = Math.max(0, currentN - dailyNitrogenDecay);
+            currentMoisture = Math.max(0, currentMoisture - dailyMoistureDecay);
+        }
+
+        tbody.innerHTML = predictions.map(p => `
+            <tr><td>${p.date}</td><td>${p.stage}</td><td>${p.dayInStage}</td><td>${p.N}</td><td>${p.moisture}</td><td>${p.fertMl}</td><td>${p.waterMl}</td></tr>
+        `).join('');
+
+        // --- CHART RENDERING LOGIC (Fixed) ---
+        const ctx = document.getElementById('predictionChart')?.getContext('2d');
+        if (ctx) {
+            if (window.predChartInstance) window.predChartInstance.destroy();
+            
+            window.predChartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        {
+                            label: 'Fertilizer Needed (ml)',
+                            data: fertData,
+                            borderColor: '#2ea04f', 
+                            fill: false,
+                            tension: 0.2
+                        },
+                        {
+                            label: 'Water Needed (ml)',
+                            data: waterData,
+                            borderColor: '#007bff', 
+                            fill: false,
+                            tension: 0.2
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true, 
+                    // Set maintainAspectRatio to false to allow CSS to control height without stretching the content
+                    maintainAspectRatio: false, 
+                    plugins: {
+                        legend: { position: 'top' },
+                    },
+                    scales: {
+                        x: {
+                            title: { display: true, text: 'Date' },
+                            ticks: { autoSkip: true, maxTicksLimit: 10, maxRotation: 45 }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            title: { display: true, text: 'Volume (ml)' }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        readData("historyData").then(historyObj => {
+            predictFromData(historyObj);
+        });
+    });
+</script>
+</body>
+</html>

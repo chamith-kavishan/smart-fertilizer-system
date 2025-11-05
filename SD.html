@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Sensor Data | Smart Fertilizer</title>
+<link rel="stylesheet" href="style.css">
+<style>
+main{padding:20px;}
+table{width:100%;border-collapse:collapse;margin-top:15px;}
+th,td{border:1px solid #ccc;padding:10px;text-align:center;}
+th{background-color:#e0f7fa;}
+tr:nth-child(even){background-color:#f9f9f9;}
+.danger-btn{margin-top:15px;background-color:#d9534f;color:white;padding:8px 14px;border:none;border-radius:6px;cursor:pointer;}
+button{margin:5px;padding:6px 12px;border-radius:6px;cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="logoutDiv" style="display:none; text-align:right; margin:10px;">
+  Welcome, <span id="welcomeUser"></span> | <button id="logoutBtn">Logout</button>
+</div>
+
+<header><h1>Flow Rate Sensor Data</h1></header>
+
+<nav>
+  <a href="index.html">Home</a>
+  <a href="dashboard.html">Dashboard</a>
+  <a href="graphs.html">Graphs</a>
+  <a href="data.html">Data</a>
+  <a href="alerts.html">Alerts</a>
+  <a href="SD.html" class="active">Sensor_Data</a>
+  <a href="compare.html">Compare</a>
+  <a href="about.html">About</a>
+  <a href="prediction.html">Prediction</a>
+  <a href="tank.html">Tank</a>
+</nav>
+
+<main>
+  <label for="monthSelect">Select Month: </label>
+  <input type="month" id="monthSelect" />
+
+  <button id="sensorResetCurrentMonthBtn">Reset Current Month</button>
+  
+
+  <table id="sensorTable">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Time</th>
+        <th>Fertilizer Applied (ml)</th>
+        <th>Water Applied (ml)</th>
+      </tr>
+    </thead>
+    <tbody id="sensorBody">
+      <tr><td colspan="4">Loading data...</td></tr>
+    </tbody>
+  </table>
+  </main>
+
+<script type="module" src="script.js"></script>
+
+<script type="module">
+    // FIX: Imports helper functions directly from firebase-config.js
+    import { readData, writeData, removeData } from './firebase-config.js'; 
+
+    /**
+     * Loads sensor data from Firebase and filters it by month.
+     * Displays data latest first.
+     * @param {string} monthFilter - 'YYYY-MM' format.
+     */
+    async function loadSensorData(monthFilter) {
+        const body = document.getElementById('sensorBody');
+        body.innerHTML = '<tr><td colspan="4">Loading data...</td></tr>';
+        
+        const sensorObj = await readData('sensorHistory');
+        const sensorData = sensorObj ? Object.values(sensorObj) : [];
+
+        let filtered = sensorData;
+
+        if (monthFilter) {
+            filtered = sensorData.filter(h => {
+                const d = new Date(h.date + ' ' + (h.time || '00:00'));
+                if (isNaN(d)) return false; 
+                const yyyy = d.getFullYear();
+                const mm = String(d.getMonth() + 1).padStart(2, '0');
+                return `${yyyy}-${mm}` === monthFilter;
+            });
+        }
+
+        if (filtered.length === 0) {
+            body.innerHTML = '<tr><td colspan="4">No sensor readings for this month.</td></tr>';
+            return;
+        }
+
+        // CORRECT SORT: Sort by date (latest first)
+        filtered.sort((a, b) => new Date(b.date + ' ' + (b.time || '00:00')) - new Date(a.date + ' ' + (a.time || '00:00')));
+
+        body.innerHTML = filtered.map(h => `
+            <tr>
+                <td>${h.date}</td>
+                <td>${h.time || '-'}</td>
+                <td>${h.fertMl > 0 ? h.fertMl : '-'}</td>
+                <td>${h.waterMl > 0 ? h.waterMl : '-'}</td>
+            </tr>
+        `).join('');
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const monthSelect = document.getElementById('monthSelect');
+        const now = new Date();
+        const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        monthSelect.value = currentMonth;
+
+        loadSensorData(currentMonth);
+
+        monthSelect.addEventListener('change', () => {
+            loadSensorData(monthSelect.value);
+        });
+
+        // ---------------- RESET BUTTONS ----------------
+
+        document.getElementById('sensorResetCurrentMonthBtn')?.addEventListener('click', async () => {
+            const selectedMonth = monthSelect.value;
+            if (!selectedMonth) { alert("Select a month first!"); return; }
+
+            if (confirm(`Reset all sensor history for ${selectedMonth}? This action cannot be undone.`)) {
+                
+                const sensorObj = await readData('sensorHistory');
+                if (!sensorObj) { alert("No data to reset."); return; }
+                
+                const keysToKeep = Object.keys(sensorObj).filter(key => {
+                    const s = sensorObj[key];
+                    const d = new Date(s.date);
+                    if (isNaN(d)) return true;
+                    const yyyy = d.getFullYear();
+                    const mm = String(d.getMonth() + 1).padStart(2, '0');
+                    return `${yyyy}-${mm}` !== selectedMonth;
+                });
+
+                const updatedSensorObj = keysToKeep.reduce((acc, key) => {
+                    acc[key] = sensorObj[key];
+                    return acc;
+                }, {});
+
+                await writeData('sensorHistory', updatedSensorObj);
+
+                alert("Current month sensor history reset.");
+                loadSensorData(selectedMonth);
+            }
+        });
+        
+        // The event listener for 'clearSensorData' is also removed, as the button no longer exists.
+    });
+</script>
+</body>
+</html>

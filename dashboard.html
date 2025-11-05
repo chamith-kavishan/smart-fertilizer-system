@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Dashboard | Smart Fertilizer</title>
+<link rel="stylesheet" href="style.css">
+<style>
+/* Custom non-blocking popup styles */
+.popup-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0,0,0,0.4);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+.popup-box {
+  background: #fff;
+  padding: 20px 25px;
+  border-radius: 10px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+  width: 320px;
+  max-width: 90%;
+  text-align: center;
+}
+
+.popup-box h3 {
+  color: #2ea04f;
+  margin-bottom: 10px;
+}
+
+.popup-actions button {
+  margin: 10px 8px 0;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+#popupApply { background: #2ea04f; color: white; }
+#popupCancel { background: #d9534f; color: white; }
+#popupApply:hover { background: #24943a; }
+#popupCancel:hover { background: #b52b27; }
+
+#currentPlantStage {
+    font-weight: bold;
+    color: #2ea04f;
+    padding: 8px 10px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    background-color: #f9fff9;
+    min-width: 150px;
+    text-align: left;
+}
+
+#startStopSimBtn { 
+  background:#2ea04f; 
+  color:white; 
+  border:none; 
+  padding:10px 18px; 
+  border-radius:8px; 
+  cursor:pointer; 
+  font-weight:600; 
+  transition: background 0.2s;
+}
+#startStopSimBtn.stop {
+  background: #d9534f;
+}
+#startStopSimBtn:hover:not(.stop) {
+  background: #24943a;
+}
+#startStopSimBtn.stop:hover {
+  background: #b52b27;
+}
+</style>
+</head>
+<body>
+
+<div id="logoutDiv" style="display:none; text-align:right; margin:10px;">
+  Welcome, <span id="welcomeUser"></span> | <button id="logoutBtn">Logout</button>
+</div>
+
+<header>
+  <h1>Smart Fertilizer — Dashboard</h1>
+</header>
+
+<nav>
+  <a href="index.html">Home</a>
+  <a href="dashboard.html" class="active">Dashboard</a>
+  <a href="graphs.html">Graphs</a>
+  <a href="data.html">Data</a>
+  <a href="alerts.html">Alerts</a>
+  <a href="SD.html">Sensor_Data</a>
+  <a href="about.html">About</a>
+  <a href="compare.html">Compare</a>
+  <a href="prediction.html">Prediction</a>
+  <a href="tank.html">Tank</a>
+</nav>
+
+<main>
+    <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap">
+      <div style="display:flex; flex-direction:column">
+        <label class="small-muted">Current Plant Stage</label>
+        <div id="currentPlantStage" class="select-stage">Loading...</div>
+      </div>
+      
+      <button id="startStopSimBtn">Start Simulation</button>
+      
+      <div style="text-align:right">
+        <div class="small-muted">Date & Time</div>
+        <div id="currentDate" style="font-weight:600">--</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="appliedMsg" class="card" style="display:none; text-align:center; background-color: #e6ffe6; border: 1px solid #2ea04f;">
+  </div>
+
+  <div class="summary-grid">
+    <div class="card">
+      <h3>Soil NPK Levels</h3>
+      <p>Nitrogen (N): <b id="nitrogen">--</b> mg/kg</p>
+      <p>Phosphorus (P): <b id="phosphorus">--</b> mg/kg</p>
+      <p>Potassium (K): <b id="potassium">--</b> mg/kg</p>
+    </div>
+    <div class="card">
+      <h3>Soil Moisture</h3>
+      <p>Moisture: <b id="moisture">--</b> %</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Deficiency & Recommended Amounts</h3>
+    <table>
+      <thead>
+        <tr><th>Deficiency</th><th>Action</th><th>Amount (ml)</th></tr>
+      </thead>
+      <tbody id="defTable">
+        <tr><td colspan="3">Loading data...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div id="postTankSimContainer" style="text-align:center; margin-top:20px; display:none;">
+    <button id="stopSimAfterTankBtn" style="background:#d9534f;color:#fff;padding:12px 20px;border:none;border-radius:8px;cursor:pointer;font-weight:600;">
+      Stop Simulation
+    </button>
+  </div>
+
+</main>
+
+<div id="alertPopup" class="popup-overlay" style="display:none;">
+  <div class="popup-box">
+    <h3 id="popupTitle">Deficiency Detected</h3>
+    <p id="popupMsg">Message goes here...</p>
+    <div class="popup-actions">
+      <button id="popupApply">Apply</button>
+      <button id="popupCancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<footer>&copy; 2025 Smart Fertilizer System</footer>
+
+<script type="module" src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Graphs | Smart Fertilizer System</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+main { padding: 20px; }
+canvas { max-width: 100%; margin-top: 30px; }
+label { font-weight: 600; display: block; margin-top: 20px; }
+</style>
+</head>
+<body>
+  <div id="logoutDiv" style="display:none; text-align:right; margin:10px;">
+    Welcome, <span id="welcomeUser"></span> | <button id="logoutBtn">Logout</button>
+  </div>
+
+<header><h1>Graphs | Smart Fertilizer System</h1></header>
+
+<nav>
+  <a href="index.html">Home</a>
+  <a href="dashboard.html">Dashboard</a>
+  <a href="graphs.html" class="active">Graphs</a>
+  <a href="data.html">Data</a>
+  <a href="alerts.html">Alerts</a>
+  <a href="SD.html">Sensor_Data</a>
+  <a href="compare.html">Compare</a>
+  <a href="about.html">About</a>
+  <a href="prediction.html">Prediction</a>
+  <a href="tank.html">Tank</a>
+</nav>
+
+<main>
+  <div>
+    <label for="monthSelectGraphs">Select Month:</label>
+    <input type="month" id="monthSelectGraphs">
+  </div>
+
+  <section>
+    <h3>Nitrogen (mg/kg)</h3>
+    <canvas id="nitrogenGraph"></canvas>
+  </section>
+
+  <section>
+    <h3>Moisture (%)</h3>
+    <canvas id="moistureGraph"></canvas>
+  </section>
+
+  <section>
+    <h3>Fertilizer Applied (ml)</h3>
+    <canvas id="fertGraph"></canvas>
+  </section>
+
+  <section>
+    <h3>Water Applied (ml)</h3>
+    <canvas id="waterGraph"></canvas>
+  </section>
+</main>
+
+<footer>&copy; 2025 Smart Fertilizer System</footer>
+
+<script type="module" src="script.js"></script>
+
+<script type="module">
+    // Import helper functions from firebase-config.js
+    import { readData } from './firebase-config.js'; 
+
+    /**
+     * Helper to clear and display 'No data' text on a canvas.
+     */
+    function showNoData(id, message = "No data available") {
+        const canvas = document.getElementById(id);
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (window[id + 'Instance']) window[id + 'Instance'].destroy();
+        
+        // Ensure canvas is clear and centered
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#666";
+        ctx.font = "16px Arial";
+        
+        // Calculate center position (assuming default canvas size or responsive rendering)
+        const x = canvas.width / 2;
+        const y = canvas.height / 2;
+        ctx.fillText(message, x, y);
+    }
+
+    /**
+     * Draws the graphs by fetching data from Firebase.
+     * @param {string|null} selectedMonth - 'YYYY-MM' format or null.
+     */
+    async function drawGraphs(selectedMonth = null) {
+        
+        // --- 1. Fetch data from Firebase (Asynchronous) ---
+        // historyData holds N, P, K, Moisture (simulated sensor data / target data)
+        const historyObj = await readData('historyData');
+        // sensorHistory holds applied fertilizer and water
+        const sensorObj = await readData('sensorHistory');
+
+        // Convert Firebase objects (key-value pairs) into arrays
+        let history = historyObj ? Object.values(historyObj) : [];
+        let sensorData = sensorObj ? Object.values(sensorObj) : [];
+        
+        // Combine all data for sorting and processing
+        const allData = [...history, ...sensorData];
+
+        if (allData.length === 0) {
+            ['nitrogenGraph', 'moistureGraph', 'fertGraph', 'waterGraph'].forEach(showNoData);
+            return;
+        }
+
+        // --- 2. Data Preparation and Filtering ---
+        let filteredHistory = history;
+        let filteredSensor = sensorData;
+
+        if (selectedMonth) {
+            const [year, month] = selectedMonth.split('-').map(Number);
+            
+            // Filter history (simulation data)
+            filteredHistory = history.filter(h => {
+                // Assuming h.date and h.time are present
+                const d = new Date(h.date + ' ' + h.time);
+                return d.getFullYear() === year && (d.getMonth() + 1) === month;
+            });
+            
+            // Filter sensor (applied data)
+            filteredSensor = sensorData.filter(s => {
+                // Assuming s.date and s.time are present
+                const d = new Date(s.date + ' ' + s.time);
+                return d.getFullYear() === year && (d.getMonth() + 1) === month;
+            });
+        }
+        
+        // Check if filtered data is present
+        if (filteredHistory.length === 0 && filteredSensor.length === 0) {
+             ['nitrogenGraph', 'moistureGraph', 'fertGraph', 'waterGraph'].forEach(id => {
+                showNoData(id, "No data available for this month");
+            });
+            return;
+        }
+
+
+        // --- 3. Sorting and Structuring for Chart.js ---
+        
+        // Sort both arrays by date/time ascending to plot chronologically
+        const historySorted = filteredHistory.sort((a, b) => new Date(a.date + ' ' + a.time) - new Date(b.date + ' ' + b.time));
+        const sensorSorted = filteredSensor.sort((a, b) => new Date(a.date + ' ' + a.time) - new Date(b.date + ' ' + b.time));
+
+        const dates=[], nitrogenArr=[], moistureArr=[], fertAppliedArr=[], waterAppliedArr=[];
+        
+        // We will prioritize plotting all *history* points for N and Moisture.
+        // For applied data, we'll map the closest sensor data points.
+        
+        historySorted.forEach(h => {
+            const dateObj = new Date(h.date + ' ' + h.time);
+            const shortLabel = `${dateObj.getDate().toString().padStart(2,'0')}/${(dateObj.getMonth()+1).toString().padStart(2,'0')} ${dateObj.getHours().toString().padStart(2,'0')}:${dateObj.getMinutes().toString().padStart(2,'0')}`;
+            
+            dates.push(shortLabel);
+            nitrogenArr.push(h.nitrogen);
+            moistureArr.push(h.moisture);
+            
+            // For applied data, we need to find the applied event that happened *just after* the reading
+            // This is complex. For simplicity, we'll use sensor data only for its own graphs.
+        });
+        
+        // For Applied data, use the sensor history's own dates/labels
+        const fertDates = [], waterDates = [], fertData = [], waterData = [];
+        sensorSorted.forEach(s => {
+            const dateObj = new Date(s.date + ' ' + s.time);
+            const shortLabel = `${dateObj.getDate().toString().padStart(2,'0')}/${(dateObj.getMonth()+1).toString().padStart(2,'0')} ${dateObj.getHours().toString().padStart(2,'0')}:${dateObj.getMinutes().toString().padStart(2,'0')}`;
+            
+            fertDates.push(shortLabel);
+            waterDates.push(shortLabel);
+            fertData.push(s.fertMl);
+            waterData.push(s.waterMl);
+        });
+        
+        // --- 4. Chart Configuration and Drawing ---
+        
+        const chartConfigs = [
+            { id: 'nitrogenGraph', label: 'Nitrogen (mg/kg)', data: nitrogenArr, color: 'blue', labels: dates },
+            { id: 'moistureGraph', label: 'Moisture (%)', data: moistureArr, color: 'orange', labels: dates },
+            { id: 'fertGraph', label: 'Fertilizer Applied (ml)', data: fertData, color: 'green', labels: fertDates },
+            { id: 'waterGraph', label: 'Water Applied (ml)', data: waterData, color: 'red', labels: waterDates }
+        ];
+
+        chartConfigs.forEach(cfg => {
+            const ctx = document.getElementById(cfg.id)?.getContext('2d');
+            if (!ctx) return;
+            
+            if (window[cfg.id + 'Instance']) window[cfg.id + 'Instance'].destroy();
+            
+            window[cfg.id + 'Instance'] = new Chart(ctx, {
+                type: 'line',
+                data: { 
+                    labels: cfg.labels, 
+                    datasets: [{ 
+                        label: cfg.label, 
+                        data: cfg.data, 
+                        borderColor: cfg.color, 
+                        fill: false, 
+                        tension: 0.2 
+                    }]
+                },
+                options: { 
+                    responsive: true, 
+                    plugins: { 
+                        legend: { position: 'top' } 
+                    }, 
+                    scales: { 
+                        x: { 
+                            title: { display: true, text: 'Date & Time' },
+                            ticks: { maxRotation: 45 } 
+                        }, 
+                        y: { 
+                            beginAtZero: true,
+                            title: { display: true, text: cfg.label }
+                        } 
+                    } 
+                }
+            });
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const monthSelect = document.getElementById('monthSelectGraphs');
+        
+        // Set default to current month for better UX
+        const now = new Date();
+        const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        monthSelect.value = currentMonth;
+        
+        drawGraphs(currentMonth); // initial draw for current month
+
+        monthSelect.addEventListener('change', () => {
+            drawGraphs(monthSelect.value);
+        });
+    });
+</script>
+</body>
+</html>

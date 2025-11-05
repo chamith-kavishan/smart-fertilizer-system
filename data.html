@@ -1,0 +1,188 @@
+<!DOCTYPE html> 
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Data | Smart Fertilizer</title>
+<link rel="stylesheet" href="style.css">
+<style>
+main{padding:20px;}
+table{width:100%;border-collapse:collapse;margin-top:15px;}
+th,td{border:1px solid #ccc;padding:10px;text-align:center;}
+th{background-color:#e0f7fa;}
+tr:nth-child(even){background-color:#f9f9f9;}
+button { margin:5px; padding:6px 12px; border-radius:6px; cursor:pointer; }
+</style>
+</head>
+<body>
+
+<div id="logoutDiv" style="display:none; text-align:right; margin:10px;">
+  Welcome, <span id="welcomeUser"></span> | <button id="logoutBtn">Logout</button>
+</div>
+
+<header><h1>Simulation Data History</h1></header>
+
+<nav>
+  <a href="index.html">Home</a>
+  <a href="dashboard.html">Dashboard</a>
+  <a href="graphs.html">Graphs</a>
+  <a href="data.html" class="active">Data</a>
+  <a href="alerts.html">Alerts</a>
+  <a href="SD.html">Sensor_Data</a>
+  <a href="compare.html">Compare</a>
+  <a href="about.html">About</a>
+  <a href="prediction.html">Prediction</a>
+  <a href="tank.html">Tank</a>
+</nav>
+
+<main>
+  <label for="monthSelect">Select Month: </label>
+  <input type="month" id="monthSelect" />
+
+  <button id="dataResetCurrentMonthBtn">Reset Current Month</button>
+  
+
+  <table id="dataTable">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Time</th>
+        <th>Stage</th>
+        <th>Nitrogen</th>
+        <th>Moisture</th>
+        <th>Fertilizer Needed</th>
+        <th>Water Needed</th>
+      </tr>
+    </thead>
+    <tbody id="dataBody">
+      <tr><td colspan="7">Loading data...</td></tr>
+    </tbody>
+  </table>
+</main>
+
+<script type="module" src="script.js"></script> 
+
+<script type="module">
+    // FIX: Imports helper functions directly from firebase-config.js
+    import { readData, writeData } from './firebase-config.js';
+
+    // *** RE-DEFINED CALCULATION LOGIC FOR SELF-CONTAINED HTML FILE ***
+
+    const stages = [
+        { name: "Seedling", startWeek: 0, endWeek: 3, N: [60,80], moisture: [60,70] },
+        { name: "Vegetative", startWeek: 3, endWeek: 8, N: [100,150], moisture: [50,60] },
+        { name: "Flowering", startWeek: 8, endWeek: 12, N: [80,120], moisture: [40,50] },
+        { name: "Fruiting", startWeek: 12, endWeek: 20, N: [70,110], moisture: [45,55] }
+    ];
+
+    function calcAmounts(stageName, currentN, currentMoisture){
+        const stage = stages.find(s => s.name.toLowerCase() === stageName.toLowerCase());
+        if (!stage) return { fertMl: 0, waterMl: 0 };
+        
+        let fertMl = 0, waterMl = 0;
+        // Calculation: Deficiency * Scaling Factor (10 for N)
+        if(currentN < stage.N[0]) fertMl = Math.round((stage.N[0] - currentN) * 10);
+        // Calculation: Deficiency * Scaling Factor (5 for Moisture)
+        if(currentMoisture < stage.moisture[0]) waterMl = Math.round((stage.moisture[0] - currentMoisture) * 5);
+        return { fertMl, waterMl };
+    }
+
+    /**
+     * Loads simulation data from Firebase and filters it by month.
+     * Calculates Fertilizer Needed and Water Needed dynamically.
+     * Displays data latest first.
+     * @param {string} monthFilter - 'YYYY-MM' format.
+     */
+    async function loadData(monthFilter) {
+        const body = document.getElementById('dataBody');
+        body.innerHTML = '<tr><td colspan="7">Loading data...</td></tr>';
+        
+        const historyObj = await readData('historyData');
+        // We read 'historyData' because it contains 'nitrogen', 'moisture', and 'stage'
+        const history = historyObj ? Object.values(historyObj) : [];
+
+        let filtered = history;
+
+        if (monthFilter) {
+            filtered = history.filter(h => {
+                const d = new Date(h.date + ' ' + (h.time || '00:00'));
+                if (isNaN(d)) return false; 
+                const yyyy = d.getFullYear();
+                const mm = String(d.getMonth() + 1).padStart(2, '0');
+                return `${yyyy}-${mm}` === monthFilter;
+            });
+        }
+
+        if (filtered.length === 0) {
+            body.innerHTML = '<tr><td colspan="7">No data available for this month.</td></tr>';
+            return;
+        }
+
+        // CORRECT SORT: Sort by date (latest first)
+        filtered.sort((a, b) => new Date(b.date + ' ' + (b.time || '00:00')) - new Date(a.date + ' ' + (a.time || '00:00')));
+
+        body.innerHTML = filtered.map(h => {
+            // *** DYNAMIC CALCULATION HERE ***
+            // The values h.fertMl and h.waterMl (from DB) are ignored for display
+            const { fertMl, waterMl } = calcAmounts(h.stage, h.nitrogen, h.moisture);
+
+            return `
+            <tr>
+                <td>${h.date}</td>
+                <td>${h.time}</td>
+                <td>${h.stage}</td>
+                <td>${h.nitrogen}</td>
+                <td>${h.moisture}</td>
+                <td>${fertMl} ml</td>
+                <td>${waterMl} ml</td>
+            </tr>`;
+        }).join('');
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const monthSelect = document.getElementById('monthSelect');
+        const now = new Date();
+        const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        monthSelect.value = currentMonth;
+
+        loadData(currentMonth);
+
+        monthSelect.addEventListener('change', () => {
+            loadData(monthSelect.value);
+        });
+
+        // ---------------- RESET BUTTONS ----------------
+
+        document.getElementById('dataResetCurrentMonthBtn')?.addEventListener('click', async () => {
+            const selectedMonth = monthSelect.value;
+            if (!selectedMonth) { alert("Select a month first!"); return; }
+
+            if (confirm(`Reset all simulation history for ${selectedMonth}? This action cannot be undone.`)) {
+                
+                const historyObj = await readData('historyData');
+                if (!historyObj) { alert("No data to reset."); return; }
+                
+                const keysToKeep = Object.keys(historyObj).filter(key => {
+                    const h = historyObj[key];
+                    const d = new Date(h.date);
+                    if (isNaN(d)) return true;
+                    const yyyy = d.getFullYear();
+                    const mm = String(d.getMonth() + 1).padStart(2, '0');
+                    return `${yyyy}-${mm}` !== selectedMonth;
+                });
+
+                const updatedHistoryObj = keysToKeep.reduce((acc, key) => {
+                    acc[key] = historyObj[key];
+                    return acc;
+                }, {});
+
+                await writeData('historyData', updatedHistoryObj);
+
+                alert("Current month history reset.");
+                loadData(selectedMonth);
+            }
+        });
+    });
+</script>
+
+</body>
+</html>

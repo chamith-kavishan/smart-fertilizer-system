@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Compare | Smart Fertilizer</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+main { padding:20px; }
+table { width:100%; border-collapse: collapse; margin-top:10px; }
+th, td { border:1px solid #ccc; padding:10px; text-align:center; }
+th { background-color:#e0f7fa; }
+tr:nth-child(even){ background-color:#f9f9f9; }
+.danger-btn { margin-top:15px; background:#d9534f; color:#fff; padding:8px 14px; border:none; border-radius:6px; cursor:pointer; }
+.chart-container { margin-top:30px; }
+#monthlyTotals p { margin:5px 0; font-weight:bold; }
+button { margin:5px; padding:6px 12px; border-radius:6px; cursor:pointer; }
+</style>
+</head>
+<body>
+
+<div id="logoutDiv" style="display:none; text-align:right; margin:10px;">
+  Welcome, <span id="welcomeUser"></span> | <button id="logoutBtn">Logout</button>
+</div>
+
+<header><h1>Deficiency vs Applied Amounts</h1></header>
+
+<nav>
+  <a href="index.html">Home</a>
+  <a href="dashboard.html">Dashboard</a>
+  <a href="graphs.html">Graphs</a>
+  <a href="data.html">Data</a>
+  <a href="alerts.html">Alerts</a>
+  <a href="SD.html">Sensor_Data</a>
+  <a href="compare.html" class="active">Compare</a>
+  <a href="about.html">About</a>
+  <a href="prediction.html">Prediction</a>
+  <a href="tank.html">Tank</a>
+</nav>
+
+<main>
+  <section>
+    <label for="monthSelectCompare">Select Month:</label>
+    <input type="month" id="monthSelectCompare">
+    
+    <button id="compareResetCurrentMonthBtn">Reset Current Month</button>
+  </section>
+
+  <section>
+    <h2>Deficiency Detected vs Applied Amount</h2>
+    <table id="compareTable">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Time</th>
+          <th>Stage</th>
+          <th>Fertilizer Needed (ml)</th>
+          <th>Water Needed (ml)</th>
+          <th>Fertilizer Applied (ml)</th>
+          <th>Water Applied (ml)</th>
+        </tr>
+      </thead>
+      <tbody id="compareBody">
+        <tr><td colspan="7">No comparison data available.</td></tr>
+      </tbody>
+    </table>
+
+    <div id="monthlyTotals"></div>
+    <button id="resetCompare" class="danger-btn">Reset ALL Comparison Data</button>
+  </section>
+
+  <section class="chart-container">
+    <h3>Fertilizer Comparison</h3>
+    <canvas id="fertChart" height="100"></canvas>
+
+    <h3 style="margin-top:40px;">Water Comparison</h3>
+    <canvas id="waterChart" height="100"></canvas>
+  </section>
+</main>
+
+<footer>&copy; 2025 Smart Fertilizer System</footer>
+
+<script type="module" src="script.js"></script>
+
+<script type="module">
+    // FIX: Imports helper functions directly from firebase-config.js
+    import { readData, removeData, writeData } from './firebase-config.js';
+    
+    // *** RE-DEFINED CALCULATION LOGIC FOR SELF-CONTAINED HTML FILE ***
+    
+    const stages = [
+        { name: "Seedling", startWeek: 0, endWeek: 3, N: [60,80], moisture: [60,70] },
+        { name: "Vegetative", startWeek: 3, endWeek: 8, N: [100,150], moisture: [50,60] },
+        { name: "Flowering", startWeek: 8, endWeek: 12, N: [80,120], moisture: [40,50] },
+        { name: "Fruiting", startWeek: 12, endWeek: 20, N: [70,110], moisture: [45,55] }
+    ];
+
+    function calcAmounts(stageName, currentN, currentMoisture){
+        const stage = stages.find(s => s.name.toLowerCase() === stageName.toLowerCase());
+        if (!stage) return { fertMl: 0, waterMl: 0 };
+
+        let fertMl = 0, waterMl = 0;
+        // Calculation: Deficiency * Scaling Factor (10 for N)
+        if(currentN < stage.N[0]) fertMl = Math.round((stage.N[0] - currentN) * 10);
+        // Calculation: Deficiency * Scaling Factor (5 for Moisture)
+        if(currentMoisture < stage.moisture[0]) waterMl = Math.round((stage.moisture[0] - currentMoisture) * 5);
+        return { fertMl, waterMl };
+    }
+
+    /**
+     * Loads comparison data from Firebase, filters it by month, and displays it.
+     * Dynamically calculates Fertilizer Needed and Water Needed.
+     * Displays data latest first in the table.
+     * @param {string|null} selectedMonth - 'YYYY-MM' format or null.
+     */
+    async function loadCompareData(selectedMonth = null){
+        const historyObj = await readData('historyData');
+        const sensorObj = await readData('sensorHistory');
+        
+        const history = historyObj ? Object.values(historyObj) : [];
+        let sensorData = sensorObj ? Object.values(sensorObj) : [];
+
+        let filteredHistory = history;
+        let filteredSensor = sensorData;
+
+        if(selectedMonth){
+            const [year, month] = selectedMonth.split('-').map(Number);
+            
+            filteredHistory = history.filter(h => {
+                const d = new Date(h.date + ' ' + (h.time || '00:00'));
+                return !isNaN(d) && d.getFullYear() === year && (d.getMonth() + 1) === month;
+            });
+            
+            filteredSensor = sensorData.filter(s => {
+                const d = new Date(s.date + ' ' + (s.time || '00:00'));
+                return !isNaN(d) && d.getFullYear() === year && (d.getMonth() + 1) === month;
+            });
+        }
+
+        // CORRECT SORT: Table needs latest first (descending date/time)
+        const tableHistory = [...filteredHistory].sort((a,b)=>new Date(b.date+' '+(b.time||'00:00')) - new Date(a.date+' '+(a.time||'00:00')));
+        
+        const body = document.getElementById('compareBody');
+        if(tableHistory.length === 0){
+            body.innerHTML = '<tr><td colspan="7">No comparison data available for this month.</td></tr>';
+        } else {
+            let rows = '';
+            for(let i=0;i<tableHistory.length;i++){
+                const h = tableHistory[i];
+                // *** DYNAMIC CALCULATION HERE ***
+                const { fertMl: neededFertMl, waterMl: neededWaterMl } = calcAmounts(h.stage, h.nitrogen, h.moisture);
+
+                // Find matching sensor data by date and time (Applied amounts still come from sensorHistory)
+                const s = filteredSensor.find(x=>x.date===h.date && (x.time||'00:00') === (h.time||'00:00')) || { fertMl:0, waterMl:0 };
+                rows += `<tr>
+                    <td>${h.date}</td>
+                    <td>${h.time || '-'}</td>
+                    <td>${h.stage || '-'}</td>
+                    <td>${neededFertMl}</td>
+                    <td>${neededWaterMl}</td>
+                    <td>${s.fertMl || 0}</td>
+                    <td>${s.waterMl || 0}</td>
+                </tr>`;
+            }
+            body.innerHTML = rows;
+        }
+
+        // Graphs need oldest first (ascending date/time)
+        const sortedHistory = [...filteredHistory].sort((a,b)=>new Date(a.date+' '+(a.time||'00:00')) - new Date(b.date+' '+(b.time||'00:00')));
+        const sortedSensor = [...filteredSensor].sort((a,b)=>new Date(a.date+' '+(a.time||'00:00')) - new Date(b.date+' '+(a.time||'00:00')));
+
+        renderCharts(sortedHistory, sortedSensor);
+        displayMonthlyTotals(filteredHistory, filteredSensor);
+    }
+
+    /**
+     * Calculates and displays the total needed vs applied amounts for the current month.
+     */
+    function displayMonthlyTotals(filteredHistory, filteredSensor){
+        
+        // *** DYNAMIC CALCULATION FOR TOTALS ***
+        const totalFertNeeded = filteredHistory.reduce((sum,h)=>sum+calcAmounts(h.stage, h.nitrogen, h.moisture).fertMl,0);
+        const totalWaterNeeded = filteredHistory.reduce((sum,h)=>sum+calcAmounts(h.stage, h.nitrogen, h.moisture).waterMl,0);
+        
+        const totalFertApplied = filteredSensor.reduce((sum,s)=>sum+(s.fertMl||0),0);
+        const totalWaterApplied = filteredSensor.reduce((sum,s)=>sum+(s.waterMl||0),0);
+
+        const container = document.getElementById('monthlyTotals');
+        container.innerHTML = `
+            <p>Fertilizer Needed: <b>${totalFertNeeded} ml</b></p>
+            <p>Fertilizer Applied: <b>${totalFertApplied} ml</b></p>
+            <p>Water Needed: <b>${totalWaterNeeded} ml</b></p>
+            <p>Water Applied: <b>${totalWaterApplied} ml</b></p>`;
+    }
+
+    /**
+     * Renders the Chart.js graphs for comparison.
+     */
+    function renderCharts(history, sensorData){
+        // History needs to be mapped to labels, and then needed amounts are calculated for each point.
+        const labels = history.map(h=>{
+            const d = new Date(h.date+' '+(h.time||'00:00'));
+            // Format: DD/MM HH:MM
+            return `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')} ${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}`;
+        });
+
+        // *** DYNAMIC CALCULATION FOR CHARTS ***
+        const fertNeeded = history.map(h=>calcAmounts(h.stage, h.nitrogen, h.moisture).fertMl);
+        const waterNeeded = history.map(h=>calcAmounts(h.stage, h.nitrogen, h.moisture).waterMl);
+
+        // Map applied data to the same time points as needed data
+        const fertApplied = history.map(h=>{
+            const s = sensorData.find(x=>x.date===h.date && (x.time||'00:00') === (h.time||'00:00'));
+            return s ? s.fertMl : 0;
+        });
+
+        const waterApplied = history.map(h=>{
+            const s = sensorData.find(x=>x.date===h.date && (x.time||'00:00') === (h.time||'00:00'));
+            return s ? s.waterMl : 0;
+        });
+
+        if(window.fertChartObj) window.fertChartObj.destroy();
+        if(window.waterChartObj) window.waterChartObj.destroy();
+
+        const ctxF = document.getElementById('fertChart')?.getContext('2d');
+        if (ctxF) {
+            window.fertChartObj = new Chart(ctxF,{
+                type:'line',
+                data:{ labels, datasets:[
+                { label:'Fertilizer Needed (ml)', data: fertNeeded, borderColor:'blue', fill:false, tension:0.2 },
+                { label:'Fertilizer Applied (ml)', data: fertApplied, borderColor:'green', fill:false, tension:0.2 }
+                ]},
+                options:{ responsive:true, plugins:{ legend:{ position:'top' } }, scales:{ x:{ title:{ display:true, text:'Date & Time' }, ticks:{ maxRotation:45 } }, y:{ beginAtZero:true, title: { display: true, text: 'Fertilizer (ml)' } } } }
+            });
+        }
+
+        const ctxW = document.getElementById('waterChart')?.getContext('2d');
+        if (ctxW) {
+            window.waterChartObj = new Chart(ctxW,{
+                type:'line',
+                data:{ labels, datasets:[
+                { label:'Water Needed (ml)', data: waterNeeded, borderColor:'blue', fill:false, tension:0.2 },
+                { label:'Water Applied (ml)', data: waterApplied, borderColor:'green', fill:false, tension:0.2 }
+                ]},
+                options:{ responsive:true, plugins:{ legend:{ position:'top' } }, scales:{ x:{ title:{ display:true, text:'Date & Time' }, ticks:{ maxRotation:45 } }, y:{ beginAtZero:true, title: { display: true, text: 'Water (ml)' } } } }
+            });
+        }
+    }
+
+    // Initialize and Event Listeners
+    document.addEventListener('DOMContentLoaded', ()=>{
+        const monthSelect = document.getElementById('monthSelectCompare');
+        const today = new Date();
+        const currentMonth = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`;
+        
+        monthSelect.value = currentMonth;
+
+        loadCompareData(currentMonth); // Initial load
+
+        monthSelect.addEventListener('change',()=>loadCompareData(monthSelect.value));
+
+        // ---------------- RESET BUTTONS ----------------
+
+        // Reset ALL data (both historyData and sensorHistory)
+        document.getElementById('resetCompare')?.addEventListener('click', async () => {
+            if(confirm("Clear ALL comparison history and sensor data from Firebase? This action is irreversible.")){
+                await removeData('historyData');
+                await removeData('sensorHistory');
+                alert("All comparison data cleared from Firebase.");
+                loadCompareData(monthSelect.value); // Reload
+            }
+        });
+
+        // Reset data for the CURRENT MONTH only
+        document.getElementById('compareResetCurrentMonthBtn')?.addEventListener('click', async () => {
+            const selectedMonth = monthSelect.value;
+            if(!selectedMonth){ alert("Select a month first!"); return; }
+            if(confirm(`Reset all history and sensor data for ${selectedMonth}?`)){
+                
+                // --- History Data Reset ---
+                const historyObj = await readData('historyData') || {};
+                const historyKeysToKeep = Object.keys(historyObj).filter(key => {
+                    const h = historyObj[key];
+                    const d = new Date(h.date);
+                    if (isNaN(d)) return true; // Keep entries with invalid dates
+                    const yyyy = d.getFullYear();
+                    const mm = String(d.getMonth() + 1).padStart(2, '0');
+                    return `${yyyy}-${mm}` !== selectedMonth;
+                });
+                const updatedHistoryObj = historyKeysToKeep.reduce((acc, key) => {
+                    acc[key] = historyObj[key];
+                    return acc;
+                }, {});
+                await writeData('historyData', updatedHistoryObj);
+
+                // --- Sensor Data Reset ---
+                const sensorObj = await readData('sensorHistory') || {};
+                const sensorKeysToKeep = Object.keys(sensorObj).filter(key => {
+                    const s = sensorObj[key];
+                    const d = new Date(s.date);
+                    if (isNaN(d)) return true; // Keep entries with invalid dates
+                    const yyyy = d.getFullYear();
+                    const mm = String(d.getMonth() + 1).padStart(2, '0');
+                    return `${yyyy}-${mm}` !== selectedMonth;
+                });
+                const updatedSensorObj = sensorKeysToKeep.reduce((acc, key) => {
+                    acc[key] = sensorObj[key];
+                    return acc;
+                }, {});
+                await writeData('sensorHistory', updatedSensorObj);
+
+
+                alert(`Data for ${selectedMonth} cleared from Firebase.`);
+                loadCompareData(selectedMonth); // Reload
+            }
+        });
+    });
+</script>
